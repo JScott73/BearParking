@@ -3,141 +3,123 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>BearPark: MSU Live Map</title>
+    <title>BearPark: 4-Mile Radius Live</title>
     
-    <meta property="og:title" content="BearPark: Live MSU Parking" />
-    <meta property="og:description" content="Check parking status and avoid ticket traps at Morgan State." />
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta property="og:title" content="BearPark: 4-Mile Live Coverage" />
+    <meta property="og:description" content="Official MDOT Traffic & Parking Radius for Morgan State." />
 
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    
     <style>
         :root { --msu-blue: #002D62; --msu-orange: #E05236; }
-        body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto; background: #f0f2f5; }
+        body { margin: 0; font-family: -apple-system, sans-serif; }
+        #map { height: 100vh; width: 100%; background: #262626; }
         
-        header { 
-            background: var(--msu-blue); color: white; padding: 15px; 
-            text-align: center; border-bottom: 4px solid var(--msu-orange);
-            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+        /* UI HUD */
+        .hud {
+            position: absolute; top: 15px; left: 15px; z-index: 1000;
+            background: white; padding: 12px; border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.3); border-left: 5px solid var(--msu-orange);
+            max-width: 200px; font-size: 13px;
         }
+        .status-dot { height: 8px; width: 8px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+        .pulse { animation: shadow-pulse 1.5s infinite; background: #2ecc71; }
+        @keyframes shadow-pulse { 0% { box-shadow: 0 0 0 0px rgba(46, 204, 113, 0.4); } 100% { box-shadow: 0 0 0 10px rgba(46, 204, 113, 0); } }
 
-        #map { height: calc(100vh - 65px); width: 100%; z-index: 1; }
-
-        /* Floating UI Elements */
-        .controls {
-            position: absolute; top: 85px; right: 15px; z-index: 1000;
-            display: flex; flex-direction: column; gap: 12px;
+        .btn-locate {
+            position: absolute; bottom: 30px; right: 20px; z-index: 1000;
+            width: 55px; height: 55px; background: var(--msu-blue); color: white;
+            border: none; border-radius: 50%; font-size: 20px; box-shadow: 0 4px 10px rgba(0,0,0,0.4);
         }
-
-        .btn-action {
-            width: 50px; height: 50px; background: white; border-radius: 50%;
-            display: flex; align-items: center; justify-content: center;
-            box-shadow: 0 4px 10px rgba(0,0,0,0.3); border: none;
-            color: var(--msu-blue); font-size: 1.2rem; cursor: pointer;
-        }
-
-        .btn-action:active { transform: scale(0.9); background: #eee; }
-
-        /* Real-Time Dashboard Panel */
-        #dashboard {
-            position: absolute; bottom: 0; left: 0; width: 100%; height: 220px;
-            background: white; z-index: 1001; transition: 0.4s ease-in-out;
-            border-radius: 20px 20px 0 0; box-shadow: 0 -5px 20px rgba(0,0,0,0.2);
-            transform: translateY(180px); /* Hidden mostly */
-        }
-        #dashboard.open { transform: translateY(0); }
-        .drag-handle { 
-            height: 40px; width: 100%; display: flex; justify-content: center; 
-            align-items: center; color: #888; cursor: pointer;
-        }
-
-        iframe { border: none; border-radius: 10px; }
     </style>
 </head>
 <body>
 
-<header>
-    <h2 style="margin:0;">🐻 BearPark <span style="font-weight:100; font-size: 0.8rem;">LIVE</span></h2>
-</header>
+<div class="hud">
+    <b style="color: var(--msu-blue);">BEARPARK RADIUS</b><br>
+    <span class="status-dot pulse"></span> <small>Live MDOT Feed Active</small>
+    <hr style="border: 0; border-top: 1px solid #eee;">
+    <div id="stats">Scanning 4mi Radius...</div>
+</div>
+
+<button class="btn-locate" onclick="map.locate({setView: true, maxZoom: 16})">📍</button>
 
 <div id="map"></div>
 
-<div class="controls">
-    <button class="btn-action" onclick="locateMe()"><i class="fas fa-location-arrow"></i></button>
-    <button class="btn-action" style="color: #e74c3c;" onclick="dropTrap()"><i class="fas fa-handcuffs"></i></button>
-</div>
-
-<div id="dashboard" id="dash">
-    <div class="drag-handle" onclick="toggleDash()">
-        <i class="fas fa-chevron-up"></i>&nbsp; <b>TAP FOR WAZE LIVE FEED</b>
-    </div>
-    <div style="padding: 0 15px;">
-        <iframe src="https://embed.waze.com/iframe?zoom=15&lat=39.3441&lon=-76.5855&pin=1" 
-                width="100%" height="160"></iframe>
-    </div>
-</div>
-
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-    // 1. Initialize Map on MSU
-    var map = L.map('map', { zoomControl: false }).setView([39.344161, -76.585565], 16);
-    
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        attribution: '© OpenStreetMap | BearPark'
+    const msuCoords = [39.344161, -76.585565];
+    const map = L.map('map', { zoomControl: false }).setView(msuCoords, 14);
+
+    // Dark Map helps Incident Icons pop
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        attribution: '© MDOT CHART | OpenStreetMap'
     }).addTo(map);
 
-    // 2. Add MSU Parking Lots
-    const lots = [
-        { name: "Commons Garage", coords: [39.3425, -76.5840], status: "🔴 FULL" },
-        { name: "North Campus Lot", coords: [39.3458, -76.5885], status: "🟢 OPEN" },
-        { name: "Hillen Rd Spots", coords: [39.3435, -76.5865], status: "⚠️ POLICE ACTIVE" }
-    ];
+    // 1. Draw the 4-Mile Boundary
+    L.circle(msuCoords, {
+        radius: 6437, // 4 miles in meters
+        color: 'var(--msu-orange)',
+        fillOpacity: 0.03,
+        weight: 1,
+        interactive: false
+    }).addTo(map);
 
-    lots.forEach(lot => {
-        let color = lot.status.includes("FULL") ? "red" : (lot.status.includes("OPEN") ? "green" : "orange");
-        L.circleMarker(lot.coords, {
-            radius: 9, fillColor: color, color: "#fff", weight: 2, fillOpacity: 0.8
-        }).addTo(map).bindPopup(`<b>${lot.name}</b><br>Status: ${lot.status}`);
-    });
-
-    // 3. Simulation of "Real-Time" Data from Maryland CHART
-    // In a real app, this would be: fetch('https://chart.maryland.gov/...')
-    function simulateTraffic() {
-        const incident = L.marker([39.3470, -76.5850], {
-            icon: L.divIcon({ html: '🚧', className: 'traffic-icon', iconSize: [25, 25] })
-        }).addTo(map);
-        incident.bindPopup("<b>MD CHART REPORT</b><br>Roadwork on Hillen Rd. Expect delays.");
-    }
-    simulateTraffic();
-
-    // 4. GPS Geolocation
-    var userCircle;
-    function locateMe() {
-        map.locate({setView: true, maxZoom: 17});
-    }
-
-    map.on('locationfound', function(e) {
-        if (userCircle) map.removeLayer(userCircle);
-        userCircle = L.circleMarker(e.latlng, {
-            radius: 7, fillColor: '#007AFF', color: '#fff', weight: 3, fillOpacity: 1
-        }).addTo(map).bindPopup("You are here").openPopup();
-    });
-
-    // 5. Interactive Reporting
-    function dropTrap() {
-        alert("Reporting a ticket trap at your location... Community notified!");
-        // Logic to send coordinates to a database would go here.
+    // 2. Fetch REAL Official MDOT Traffic (CHART API)
+    async function fetchTraffic() {
+        const mdotUrl = `https://services.arcgis.com/njUAs90rj99mByrS/arcgis/rest/services/CHART_Active_Incidents/FeatureServer/0/query?where=1%3D1&outFields=*&f=pjson`;
+        
+        try {
+            const response = await fetch(mdotUrl);
+            const data = await response.json();
+            
+            data.features.forEach(inc => {
+                const { y: lat, x: lng } = inc.geometry;
+                const { INCIDENT_TYPE, LOCATION_DESC } = inc.attributes;
+                
+                // Only show if near MSU (approx 4-mile box)
+                if (lat > 39.28 && lat < 39.40 && lng > -76.64 && lng < -76.52) {
+                    L.marker([lat, lng], {
+                        icon: L.divIcon({ html: '🚨', className: 'traffic-icon', iconSize: [24, 24] })
+                    }).addTo(map).bindPopup(`<b>ACCIDENT REPORT:</b><br>${INCIDENT_TYPE}<br><small>${LOCATION_DESC}</small>`);
+                }
+            });
+        } catch(e) { console.error("MDOT Sync Error"); }
     }
 
-    function toggleDash() {
-        const dash = document.getElementById('dashboard');
-        dash.classList.toggle('open');
-        const icon = dash.querySelector('i');
-        icon.classList.toggle('fa-chevron-up');
-        icon.classList.toggle('fa-chevron-down');
+    // 3. Scan for EVERY Parking Lot in 4 Miles (Overpass API)
+    async function scanParking() {
+        const query = `
+            [out:json][timeout:25];
+            (
+              node["amenity"="parking"](39.29,-76.65,39.39,-76.52);
+              way["amenity"="parking"](39.29,-76.65,39.39,-76.52);
+            );
+            out center;`;
+        
+        const url = 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query);
+        
+        try {
+            const res = await fetch(url);
+            const data = await res.json();
+            document.getElementById('stats').innerText = `Found ${data.elements.length} parking zones in 4mi radius.`;
+            
+            data.elements.forEach(el => {
+                const lat = el.lat || el.center.lat;
+                const lon = el.lon || el.center.lon;
+                
+                L.circleMarker([lat, lon], {
+                    radius: 5, fillColor: "#2ecc71", color: "#fff", weight: 1, fillOpacity: 0.6
+                }).addTo(map).bindPopup(`<b>Parking Zone</b><br><small>Radius Coverage</small>`);
+            });
+        } catch(e) { console.error("Radius Scan Error"); }
     }
+
+    // Initialize
+    fetchTraffic();
+    scanParking();
+
+    // Auto-refresh traffic every 3 minutes
+    setInterval(fetchTraffic, 180000);
 </script>
 </body>
 </html>
